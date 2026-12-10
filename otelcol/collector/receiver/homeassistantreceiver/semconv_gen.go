@@ -58,9 +58,11 @@ const (
 	AttrHomeassistantStepChild = "homeassistant.step.child"
 	// AttrHomeassistantStepPath: Path of the step in the automation or script config.
 	AttrHomeassistantStepPath = "homeassistant.step.path"
-	// AttrHomeassistantStepResult: Scalar values of the step result, one attribute per key (a condition's `result`, an action's `running_script`...).
+	// AttrHomeassistantStepResult: The step result, one attribute per key (a condition's `result`, an action's `running_script`, `params.service`...).
 	AttrHomeassistantStepResult = "homeassistant.step.result"
-	// AttrHomeassistantStepVariables: Scalar variables the step changed, one attribute per variable.
+	// AttrHomeassistantStepTruncated: True when the step's result or variables were cut to fit the limits (64 attributes, 5 levels, 1024 characters per value).
+	AttrHomeassistantStepTruncated = "homeassistant.step.truncated"
+	// AttrHomeassistantStepVariables: Variables the step changed, one attribute per variable (nested values as dotted keys, such as `trigger.event.data.button_type`).
 	AttrHomeassistantStepVariables = "homeassistant.step.variables"
 	// AttrHomeassistantTrigger: Description of what triggered the run.
 	AttrHomeassistantTrigger = "homeassistant.trigger"

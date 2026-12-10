@@ -132,7 +132,11 @@ if [ "$(opt .ha_metrics)" = "true" ]; then
   args="$args --config $CONF/ha_metrics.yaml"; features="$features ha_metrics"
 fi
 if [ "$(opt 'if .ha_traces == null then true else .ha_traces end')" = "true" ]; then
-  args="$args --config $CONF/ha_traces.yaml"; features="$features ha_traces"
+  jq '. as $o | {receivers: {homeassistant: {step_details: (if .ha_traces_step_details == null then true else .ha_traces_step_details end)}}}
+      | if $o.ha_traces_redact_keys == null then . else
+          .receivers.homeassistant.redact_keys = $o.ha_traces_redact_keys end' \
+    "$OPTS" > /tmp/traces.yaml
+  args="$args --config $CONF/ha_traces.yaml --config /tmp/traces.yaml"; features="$features ha_traces"
 fi
 if [ "$(opt .host_metrics)" = "true" ]; then
   args="$args --config $CONF/host_metrics.yaml"; features="$features host_metrics"

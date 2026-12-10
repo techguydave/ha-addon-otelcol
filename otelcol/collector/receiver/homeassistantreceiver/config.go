@@ -19,6 +19,12 @@ type Config struct {
 	PollInterval time.Duration `mapstructure:"poll_interval"`
 	// Domains whose run traces are collected.
 	Domains []string `mapstructure:"domains"`
+	// StepDetails writes nested step results and changed variables (service call params,
+	// the trigger object) as dotted span attributes; off keeps top-level scalars only.
+	StepDetails bool `mapstructure:"step_details"`
+	// RedactKeys are key glob patterns (case-insensitive) whose step values are replaced by
+	// [redacted]: lock and alarm codes, passwords, tokens.
+	RedactKeys []string `mapstructure:"redact_keys"`
 	// SupervisorEndpoint is the Supervisor REST API, used for container metrics.
 	SupervisorEndpoint string `mapstructure:"supervisor_endpoint"`
 	// CollectionInterval is how often metrics are read.

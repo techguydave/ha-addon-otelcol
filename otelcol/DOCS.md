@@ -123,6 +123,8 @@ logs_multiline: true
 logs_parse: false
 ha_metrics: false
 ha_traces: true
+ha_traces_step_details: true
+ha_traces_redact_keys: [code, '*_code', pin, '*password*', '*passwd*', '*token*', '*secret*', '*api_key*', '*apikey*', authorization, '*credential*']
 host_metrics: true
 container_metrics: true
 entity_metrics: true
@@ -168,6 +170,8 @@ scrape_interval: 60s
 | `logs_multiline` | bool | `true` | Send a Python traceback from a container as one log record instead of one per line. |
 | `logs_parse` | bool | `false` | Advanced. Turns JSON and Python log lines into attributes. See "Logs". |
 | `ha_traces` | bool | `true` | Send every automation and script run as a trace. |
+| `ha_traces_step_details` | bool | `true` | Add each step's parameters and changed variables to its span, as in the **Step details** tab of a trace. See "Step details". |
+| `ha_traces_redact_keys` | list of key patterns | codes, PINs, passwords, tokens, secrets, API keys | Step values whose key matches (wildcards work, case is ignored) are sent as `[redacted]`. |
 | `entity_metrics` | bool | `true` | Send every entity state as a metric, with device, area and floor. See "Entity metrics". |
 | `entity_metrics_attributes` | bool | `true` | Also send numeric entity attributes (current temperature, brightness, battery level...) as metrics. |
 | `entity_metrics_attribute_exclude` | list of attribute names | static configuration and GPS keys | Attributes left out of the attribute metrics (wildcards work). The defaults skip static configuration (`min`, `max`, `supported_features`...) and, for privacy, the GPS position of zones, people and trackers. |
@@ -333,10 +337,41 @@ message.
 | `homeassistant.last_step` | root | Path of the last step the run reached |
 | `user.id` | root | Home Assistant user who started the run, when there is one |
 | `homeassistant.step.path` | step | Path of the step in the configuration, for example `action/1/if/condition/0` |
-| `homeassistant.step.variables.<key>` | step | Scalar variables the step changed |
+| `homeassistant.step.variables.<key>` | step | Variables the step changed. Nested values become dotted keys (see "Step details") |
 | `error.type` | root, step | `_OTHER` when the run or step failed (Home Assistant gives no error class) |
-| `homeassistant.step.result.<key>` | step | Scalar values of the step result, for example `homeassistant.step.result.result` of a condition |
+| `homeassistant.step.result.<key>` | step | The step result, for example `homeassistant.step.result.result` of a condition or `homeassistant.step.result.params.service` of an action. Nested values become dotted keys (see "Step details") |
+| `homeassistant.step.truncated` | step | `true` when step details were cut by the limits below |
 | `homeassistant.step.child` | step | Run started by the step, as `domain.item_id/run_id` |
+
+### Step details
+
+With `ha_traces_step_details` (the default), each step span carries what the **Step
+details** tab of a trace shows. A service call such as `hue.activate_scene` gets:
+
+| Attribute | Value |
+|---|---|
+| `homeassistant.step.result.params.domain` | `hue` |
+| `homeassistant.step.result.params.service` | `activate_scene` |
+| `homeassistant.step.result.params.service_data.transition` | `3` |
+| `homeassistant.step.result.params.service_data.entity_id` | `[scene.living_room_bright]` |
+| `homeassistant.step.result.params.target.entity_id` | `[scene.living_room_bright]` |
+| `homeassistant.step.result.running_script` | `false` |
+
+The trigger step gets the trigger object, for example
+`homeassistant.step.variables.trigger.event.data.button_type`. Nested maps become dotted
+keys, lists of plain values become array attributes, whole numbers are integers, and
+`null` values are left out. The `this` variable (a copy of the automation's own state)
+and `context` (already on the root span) are skipped.
+
+Limits keep spans small: at most 64 step attributes per span, 5 levels of nesting, and
+1,024 characters per value. A span that hit a limit has
+`homeassistant.step.truncated = true`.
+
+Values whose key matches `ha_traces_redact_keys` are sent as `[redacted]`, so a
+`lock.unlock` or `alarm_control_panel.alarm_disarm` code does not leave Home Assistant.
+Other service data is sent as is, so add the keys your own scripts use for secrets.
+Set `ha_traces_step_details: false` to keep only the top-level plain values, as before
+0.18.0.
 
 ### Trace limitations
 

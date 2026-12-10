@@ -123,7 +123,7 @@ func (r *haReceiver) poll(ctx context.Context, c *haClient) error {
 					}
 				}
 			}
-			if err := r.next.ConsumeTraces(ctx, toTraces(d)); err != nil {
+			if err := r.next.ConsumeTraces(ctx, toTraces(d, stepOptions{Nested: r.cfg.StepDetails, Redact: r.cfg.RedactKeys})); err != nil {
 				r.logger.Warn("Dropping Home Assistant trace", zap.String("run", key), zap.Error(err))
 			}
 			r.seen[key] = now

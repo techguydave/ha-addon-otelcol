@@ -23,8 +23,9 @@ An automation or script run read from Home Assistant's trace store.
 | `homeassistant.script_execution` | string | How the run ended. | `finished`, `failed_conditions`, `error`, `cancelled` |
 | `homeassistant.step.child` | string | Run started by the step, as domain.item_id/run_id. | `script.rega/6a1f0c2e9b8d4f7a` |
 | `homeassistant.step.path` | string | Path of the step in the automation or script config. | `action/1/if/condition/0` |
-| `homeassistant.step.result` | template[string] | Scalar values of the step result, one attribute per key (a condition's `result`, an action's `running_script`...). Values keep their type (boolean, double or string); nested values such as service parameters are not recorded. | `true` |
-| `homeassistant.step.variables` | template[string] | Scalar variables the step changed, one attribute per variable. Nested values (the trigger object, service data) are not recorded. | `on` |
+| `homeassistant.step.result` | template[string] | The step result, one attribute per key (a condition's `result`, an action's `running_script`, `params.service`...). Nested maps become dotted keys (`homeassistant.step.result.params.service_data.transition`), lists of plain values become arrays, whole numbers are integers. Values whose key matches the receiver's `redact_keys` are `[redacted]`; with `step_details: false` only top-level plain values are kept. | `true` |
+| `homeassistant.step.truncated` | boolean | True when the step's result or variables were cut to fit the limits (64 attributes, 5 levels, 1024 characters per value). | `true` |
+| `homeassistant.step.variables` | template[string] | Variables the step changed, one attribute per variable (nested values as dotted keys, such as `trigger.event.data.button_type`). Flattened like `homeassistant.step.result`. The `this` and `context` variables are skipped. | `on` |
 | `homeassistant.trigger` | string | Description of what triggered the run. | `time pattern` |
 
 ### Home Assistant entity attributes
@@ -133,6 +134,7 @@ Named `<kind> <index>: <alias or type>`, e.g. `action 2: Ligar resistência`.
 | `homeassistant.step.child` | conditionally_required |
 | `homeassistant.step.path` | required |
 | `homeassistant.step.result` | recommended |
+| `homeassistant.step.truncated` | conditionally_required |
 | `homeassistant.step.variables` | recommended |
 
 ## Events

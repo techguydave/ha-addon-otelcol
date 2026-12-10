@@ -47,6 +47,12 @@ configuration:
   ha_traces:
     name: Automation traces
     description: Send every finished automation and script run as a trace, one span per step.
+  ha_traces_step_details:
+    name: Automation trace step details
+    description: Add each step's parameters and changed variables to its span (service call data, target, the trigger), like the Step details tab of an automation trace.
+  ha_traces_redact_keys:
+    name: Automation trace redacted keys
+    description: Key patterns whose step values are sent as [redacted]. The defaults cover codes, PINs, passwords, tokens, secrets and API keys. An empty list redacts nothing.
   host_metrics:
     name: Host metrics
     description: CPU, memory, load, paging, network, data disk and uptime of the machine.

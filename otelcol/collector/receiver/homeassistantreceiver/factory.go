@@ -30,6 +30,8 @@ func createDefaultConfig() component.Config {
 		Endpoint:     "ws://supervisor/core/websocket",
 		PollInterval: 10 * time.Second,
 		Domains:      []string{"automation", "script"},
+		StepDetails:  true,
+		RedactKeys:   DefaultRedactKeys,
 
 		SupervisorEndpoint: "http://supervisor",
 		CollectionInterval: 60 * time.Second,
@@ -54,4 +56,11 @@ func createLogs(_ context.Context, set receiver.Settings, cfg component.Config, 
 var DefaultExcludeAttributes = []string{
 	"supported_features", "min", "max", "min_*", "max_*", "*step", "current", "display_precision",
 	"latitude", "longitude", "altitude", "*_accuracy", "radius",
+}
+
+// DefaultRedactKeys hide secrets that service calls and variables can carry: lock and alarm
+// codes, PINs, passwords, tokens and API keys.
+var DefaultRedactKeys = []string{
+	"code", "*_code", "pin", "*password*", "*passwd*", "*token*", "*secret*", "*api_key*", "*apikey*",
+	"authorization", "*credential*",
 }

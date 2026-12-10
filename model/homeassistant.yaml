@@ -52,15 +52,25 @@ groups:
       - id: homeassistant.step.result
         type: template[string]
         stability: development
-        brief: Scalar values of the step result, one attribute per key (a condition's `result`, an action's `running_script`...).
-        note: Values keep their type (boolean, double or string); nested values such as service parameters are not recorded.
+        brief: The step result, one attribute per key (a condition's `result`, an action's `running_script`, `params.service`...).
+        note: >
+          Nested maps become dotted keys (`homeassistant.step.result.params.service_data.transition`),
+          lists of plain values become arrays, whole numbers are integers. Values whose key matches
+          the receiver's `redact_keys` are `[redacted]`; with `step_details: false` only top-level
+          plain values are kept.
         examples: ["true"]
       - id: homeassistant.step.variables
         type: template[string]
         stability: development
-        brief: Scalar variables the step changed, one attribute per variable.
-        note: Nested values (the trigger object, service data) are not recorded.
+        brief: Variables the step changed, one attribute per variable (nested values as dotted keys, such as `trigger.event.data.button_type`).
+        note: >
+          Flattened like `homeassistant.step.result`. The `this` and `context` variables are skipped.
         examples: ["on"]
+      - id: homeassistant.step.truncated
+        type: boolean
+        stability: development
+        brief: True when the step's result or variables were cut to fit the limits (64 attributes, 5 levels, 1024 characters per value).
+        examples: [true]
       - id: homeassistant.step.path
         type: string
         stability: development
@@ -115,6 +125,9 @@ groups:
         requirement_level: recommended
       - ref: homeassistant.step.variables
         requirement_level: recommended
+      - ref: homeassistant.step.truncated
+        requirement_level:
+          conditionally_required: When step details were cut.
       - ref: error.type
         requirement_level:
           conditionally_required: When the step failed (always _OTHER; Home Assistant gives no error class).

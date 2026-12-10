@@ -3,12 +3,14 @@ package homeassistantreceiver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -53,7 +55,7 @@ func TestToTraces(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.ChildContexts = map[string]string{"c1": "01KAV3RQ5Y2G3H4J5K6M7N8P9R"}
-	spans := toTraces(d).ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	spans := toTraces(d, stepOptions{Nested: true, Redact: DefaultRedactKeys}).ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 	if spans.Len() != 7 {
 		t.Fatalf("want root + 6 steps, got %d", spans.Len())
 	}
@@ -100,8 +102,8 @@ func TestToTraces(t *testing.T) {
 	if v, ok := spans.At(4).Attributes().Get("homeassistant.step.result.result"); !ok || v.Bool() {
 		t.Error("if step: want homeassistant.step.result.result=false")
 	}
-	if _, ok := spans.At(4).Attributes().Get("homeassistant.step.result.params"); ok {
-		t.Error("nested result values must be skipped")
+	if v, ok := spans.At(4).Attributes().Get("homeassistant.step.result.params.x"); !ok || v.Int() != 1 {
+		t.Error("nested result values must be flattened: want homeassistant.step.result.params.x=1")
 	}
 	if v, _ := root.Attributes().Get("homeassistant.last_step"); v.Str() != "action/2" {
 		t.Errorf("last_step %q", v.Str())
@@ -109,8 +111,8 @@ func TestToTraces(t *testing.T) {
 	if v, _ := spans.At(2).Attributes().Get("homeassistant.step.variables.modo"); v.Str() != "inverno" {
 		t.Errorf("step variable modo = %q", v.Str())
 	}
-	if _, ok := spans.At(2).Attributes().Get("homeassistant.step.variables.trigger"); ok {
-		t.Error("nested variables must be skipped")
+	if v, _ := spans.At(2).Attributes().Get("homeassistant.step.variables.trigger.id"); v.Str() != "0" {
+		t.Errorf("nested variable trigger.id = %q", v.Str())
 	}
 	if v, _ := spans.At(5).Attributes().Get("error.type"); v.Str() != "_OTHER" {
 		t.Errorf("failed step error.type = %q", v.Str())
@@ -120,6 +122,151 @@ func TestToTraces(t *testing.T) {
 	}
 	if v, _ := spans.At(6).Attributes().Get("homeassistant.step.child"); v.Str() != "script.x/c1" {
 		t.Errorf("child link %q", v.Str())
+	}
+}
+
+// The service call step of a real run (Living Room Lights Sync, a Hue scene) and its trigger.
+const serviceCallTrace = `{
+  "domain": "automation", "item_id": "1758135617773", "run_id": "118a62d8",
+  "state": "stopped", "script_execution": "finished", "last_step": "action/0/choose/0/sequence/0",
+  "timestamp": {"start": "2026-12-10T19:16:31.176533+00:00", "finish": "2026-12-10T19:16:31.280774+00:00"},
+  "context": {"id": "01M9GP5FT8EGD4AD63ZQK33HG7", "parent_id": "01M9GP5FT86PV9BWX6GERF38N7", "user_id": null},
+  "config": {"alias": "Living Room Lights Sync"},
+  "trace": {
+    "trigger/0": [{"path": "trigger/0", "timestamp": "2026-12-10T19:16:31.176594+00:00", "changed_variables": {
+      "this": {"entity_id": "automation.living_room_lights_sync", "state": "on"},
+      "trigger": {"id": "fullbright", "idx": "0", "alias": null, "platform": "device", "event": {
+        "event_type": "lutron_caseta_button_event",
+        "data": {"serial": 66389398, "button_number": null, "button_type": "Full Bright", "action": "press"}}}}}],
+    "action/0": [{"path": "action/0", "timestamp": "2026-12-10T19:16:31.176908+00:00",
+      "changed_variables": {"context": {"id": "01M9GP5FT8EGD4AD63ZQK33HG7"}}, "result": {"choice": 0}}],
+    "action/0/choose/0/sequence/0": [{"path": "action/0/choose/0/sequence/0", "timestamp": "2026-12-10T19:16:31.177147+00:00",
+      "result": {"params": {"domain": "hue", "service": "activate_scene",
+        "service_data": {"transition": 3, "entity_id": ["scene.living_room_bright"]},
+        "target": {"entity_id": ["scene.living_room_bright"]}}, "running_script": false}}]
+  }
+}`
+
+func stepSpans(t *testing.T, payload string, opts stepOptions) map[string]pcommon.Map {
+	t.Helper()
+	var d traceDetail
+	if err := json.Unmarshal([]byte(payload), &d); err != nil {
+		t.Fatal(err)
+	}
+	spans := toTraces(d, opts).ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	out := map[string]pcommon.Map{}
+	for i := 1; i < spans.Len(); i++ {
+		p, _ := spans.At(i).Attributes().Get(AttrHomeassistantStepPath)
+		out[p.Str()] = spans.At(i).Attributes()
+	}
+	return out
+}
+
+func TestStepDetails(t *testing.T) {
+	steps := stepSpans(t, serviceCallTrace, stepOptions{Nested: true, Redact: DefaultRedactKeys})
+	call := steps["action/0/choose/0/sequence/0"]
+	for k, want := range map[string]any{
+		"homeassistant.step.result.params.domain":                  "hue",
+		"homeassistant.step.result.params.service":                 "activate_scene",
+		"homeassistant.step.result.params.service_data.transition": int64(3),
+		"homeassistant.step.result.running_script":                 false,
+	} {
+		v, ok := call.Get(k)
+		if !ok || v.AsRaw() != want {
+			t.Errorf("%s = %v, want %v", k, v.AsRaw(), want)
+		}
+	}
+	for _, k := range []string{"homeassistant.step.result.params.service_data.entity_id", "homeassistant.step.result.params.target.entity_id"} {
+		v, ok := call.Get(k)
+		if !ok || v.Type() != pcommon.ValueTypeSlice || v.Slice().Len() != 1 || v.Slice().At(0).Str() != "scene.living_room_bright" {
+			t.Errorf("%s: want [scene.living_room_bright], got %v", k, v.AsRaw())
+		}
+	}
+	if call.Len() != 7 { // path + 6 details
+		t.Errorf("service call step has %d attributes: %v", call.Len(), call.AsRaw())
+	}
+
+	trig := steps["trigger/0"]
+	if v, _ := trig.Get("homeassistant.step.variables.trigger.event.data.button_type"); v.Str() != "Full Bright" {
+		t.Errorf("trigger button_type = %q", v.Str())
+	}
+	if v, _ := trig.Get("homeassistant.step.variables.trigger.event.data.serial"); v.Type() != pcommon.ValueTypeInt || v.Int() != 66389398 {
+		t.Errorf("serial must be an integer, got %v", v.AsRaw())
+	}
+	for _, k := range []string{"homeassistant.step.variables.this.state", "homeassistant.step.variables.trigger.alias", "homeassistant.step.variables.trigger.event.data.button_number"} {
+		if _, ok := trig.Get(k); ok {
+			t.Errorf("%s must be left out (this variable / null)", k)
+		}
+	}
+	if _, ok := steps["action/0"].Get("homeassistant.step.variables.context.id"); ok {
+		t.Error("the context variable must be skipped")
+	}
+	if v, _ := steps["action/0"].Get("homeassistant.step.result.choice"); v.Int() != 0 || v.Type() != pcommon.ValueTypeInt {
+		t.Errorf("choice = %v", v.AsRaw())
+	}
+	for _, a := range steps {
+		if _, ok := a.Get(AttrHomeassistantStepTruncated); ok {
+			t.Error("nothing was cut")
+		}
+	}
+}
+
+func TestStepDetailsOff(t *testing.T) {
+	call := stepSpans(t, serviceCallTrace, stepOptions{Redact: DefaultRedactKeys})["action/0/choose/0/sequence/0"]
+	if _, ok := call.Get("homeassistant.step.result.params.domain"); ok {
+		t.Error("step_details off must keep only top-level plain values")
+	}
+	if v, ok := call.Get("homeassistant.step.result.running_script"); !ok || v.Bool() {
+		t.Error("running_script must stay")
+	}
+}
+
+func TestStepDetailsRedactAndLimits(t *testing.T) {
+	data := map[string]any{"code": "1234", "User_Password": "hunter2", "entity_id": "lock.front_door"}
+	big := map[string]any{}
+	for i := range 100 {
+		big[fmt.Sprintf("k%03d", i)] = float64(i)
+	}
+	deep := map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"e": map[string]any{"f": "x"}}}}}}
+	long := strings.Repeat("é", maxStepValueLen) // 2 bytes each
+	f := func(values map[string]any) (pcommon.Map, bool) {
+		m := pcommon.NewMap()
+		fl := flattener{opts: stepOptions{Nested: true, Redact: DefaultRedactKeys}, attrs: m}
+		fl.putAll("p", values, nil)
+		return m, fl.truncated
+	}
+
+	m, cut := f(map[string]any{"params": map[string]any{"service_data": data}})
+	for k, want := range map[string]string{"p.params.service_data.code": redacted, "p.params.service_data.User_Password": redacted, "p.params.service_data.entity_id": "lock.front_door"} {
+		if v, _ := m.Get(k); v.Str() != want {
+			t.Errorf("%s = %q, want %q", k, v.Str(), want)
+		}
+	}
+	if cut {
+		t.Error("redaction is not truncation")
+	}
+	if m, cut = f(big); m.Len() != maxStepAttrs || !cut {
+		t.Errorf("want %d attributes and truncated, got %d, %v", maxStepAttrs, m.Len(), cut)
+	}
+	if _, ok := m.Get("p.k000"); !ok {
+		t.Error("keys are kept in sorted order")
+	}
+	if m, cut = f(deep); m.Len() != 0 || !cut {
+		t.Errorf("values deeper than %d levels are cut: %v", maxStepDepth, m.AsRaw())
+	}
+	m, cut = f(map[string]any{"s": long})
+	if v, _ := m.Get("p.s"); len(v.Str()) > maxStepValueLen || !utf8.ValidString(v.Str()) || !cut {
+		t.Errorf("long string: %d bytes, valid utf8 %v, truncated %v", len(v.Str()), utf8.ValidString(v.Str()), cut)
+	}
+	m, _ = f(map[string]any{"mixed": []any{"a", 1.0, true}, "nums": []any{1.5, 2.0}, "objs": []any{map[string]any{"x": "y"}}})
+	if v, _ := m.Get("p.mixed"); v.Slice().At(1).Str() != "1" || v.Slice().At(2).Str() != "true" {
+		t.Errorf("mixed list as strings: %v", v.AsRaw())
+	}
+	if v, _ := m.Get("p.nums"); v.Slice().At(0).Double() != 1.5 || v.Slice().At(1).Double() != 2 {
+		t.Errorf("non-integer number list stays double: %v", v.AsRaw())
+	}
+	if v, _ := m.Get("p.objs.0.x"); v.Str() != "y" {
+		t.Errorf("list of maps nests by index: %v", m.AsRaw())
 	}
 }
 

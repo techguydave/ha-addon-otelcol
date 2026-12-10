@@ -13,6 +13,8 @@
   "logs_parse": true,
   "ha_metrics": true,
   "ha_traces": true,
+  "ha_traces_step_details": true,
+  "ha_traces_redact_keys": ["code", "*token*"],
   "host_metrics": true,
   "container_metrics": true,
   "entity_metrics": true,

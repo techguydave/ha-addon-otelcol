@@ -1,5 +1,5 @@
 name: OTel Collector (community)
-version: "0.17.5"
+version: "0.18.0"
 slug: otelcol
 description: Community add-on with a purpose-built OpenTelemetry Collector that ships HAOS logs, automation traces, Home Assistant metrics and host metrics over OTLP. Not affiliated with the OpenTelemetry project.
 url: https://github.com/nicolastakashi/ha-addon-otelcol
@@ -42,6 +42,19 @@ options:
   logs_parse: false
   ha_metrics: false
   ha_traces: true
+  ha_traces_step_details: true
+  ha_traces_redact_keys:
+    - "code"
+    - "*_code"
+    - "pin"
+    - "*password*"
+    - "*passwd*"
+    - "*token*"
+    - "*secret*"
+    - "*api_key*"
+    - "*apikey*"
+    - "authorization"
+    - "*credential*"
   host_metrics: true
   container_metrics: true
   entity_metrics: true
@@ -89,6 +102,9 @@ schema:
   logs_parse: bool
   ha_metrics: bool
   ha_traces: bool
+  ha_traces_step_details: bool
+  ha_traces_redact_keys:
+    - str
   host_metrics: bool
   container_metrics: bool
   entity_metrics: bool

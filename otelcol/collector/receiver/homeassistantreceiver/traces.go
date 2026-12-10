@@ -2,7 +2,9 @@ package homeassistantreceiver
 
 import (
 	"crypto/sha256"
+	"math"
 	"math/big"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,7 +66,7 @@ type traceStep struct {
 // toTraces maps one finished run to a root span plus one child span per step.
 // Home Assistant records only when each step starts, so a step ends when the
 // next one starts (or when the run finishes).
-func toTraces(d traceDetail) ptrace.Traces {
+func toTraces(d traceDetail, opts stepOptions) ptrace.Traces {
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()
 	rs.Resource().Attributes().PutStr("container.name", "homeassistant") // runs happen in Core
@@ -150,8 +152,12 @@ func toTraces(d traceDetail) ptrace.Traces {
 		sp.SetStartTimestamp(pcommon.NewTimestampFromTime(s.Timestamp))
 		sp.SetEndTimestamp(pcommon.NewTimestampFromTime(end))
 		sp.Attributes().PutStr(AttrHomeassistantStepPath, s.Path)
-		putScalars(sp.Attributes(), AttrHomeassistantStepResult, s.Result)
-		putScalars(sp.Attributes(), AttrHomeassistantStepVariables, s.Variables)
+		f := flattener{opts: opts, attrs: sp.Attributes()}
+		f.putAll(AttrHomeassistantStepResult, s.Result, nil)
+		f.putAll(AttrHomeassistantStepVariables, s.Variables, skipVariables)
+		if f.truncated {
+			sp.Attributes().PutBool(AttrHomeassistantStepTruncated, true)
+		}
 		if s.ChildID != nil {
 			sp.Attributes().PutStr(AttrHomeassistantStepChild, s.ChildID.Domain+"."+s.ChildID.ItemID+"/"+s.ChildID.RunID)
 			if ctxID, ok := d.ChildContexts[s.ChildID.RunID]; ok {
@@ -169,21 +175,220 @@ func toTraces(d traceDetail) ptrace.Traces {
 	return td
 }
 
-// putScalars keeps the scalar values of a step's result or changed variables as
-// <prefix>.<key>; nested values (service params, the trigger object) are skipped to keep
-// spans small.
-func putScalars(a pcommon.Map, prefix string, values map[string]any) {
-	for k, v := range values {
-		key := prefix + "." + k
-		switch v := v.(type) {
-		case bool:
-			a.PutBool(key, v)
-		case float64:
-			a.PutDouble(key, v)
-		case string:
-			a.PutStr(key, v)
+// Limits on the step details written to one span, well inside the 128 attributes per span
+// that OpenTelemetry SDKs (and Dynatrace) expect.
+const (
+	maxStepAttrs    = 64   // result and variable attributes per step span
+	maxStepDepth    = 5    // nesting levels below homeassistant.step.result/variables
+	maxStepValueLen = 1024 // characters per string value
+	redacted        = "[redacted]"
+)
+
+// skipVariables are changed variables left out of step spans: `this` is a full copy of the
+// automation's own state on every run, and `context` is already on the root span.
+var skipVariables = []string{"this", "context"}
+
+// stepOptions says how much of a step's result and changed variables becomes attributes.
+type stepOptions struct {
+	// Nested writes nested values (service call params, the trigger object) as dotted keys;
+	// without it only top-level scalars are kept.
+	Nested bool
+	// Redact are key glob patterns (case-insensitive) whose values are replaced by [redacted].
+	Redact []string
+}
+
+// flattener writes a step's result or changed variables as <prefix>.<key>[.<key>...]
+// attributes: scalars keep their type, lists of scalars become arrays, maps and other lists
+// nest by key or index. It stops at maxStepAttrs / maxStepDepth and notes that it did.
+type flattener struct {
+	opts      stepOptions
+	attrs     pcommon.Map
+	n         int
+	truncated bool
+}
+
+func (f *flattener) putAll(prefix string, values map[string]any, skip []string) {
+	for _, k := range sortedKeys(values) {
+		if contains(skip, k) {
+			continue
+		}
+		f.put(prefix+"."+k, k, values[k], 1)
+	}
+}
+
+func (f *flattener) put(key, name string, v any, depth int) {
+	if v == nil {
+		return
+	}
+	if f.redacted(name) {
+		f.putValue(key, redacted)
+		return
+	}
+	switch v := v.(type) {
+	case map[string]any:
+		if !f.opts.Nested {
+			return
+		}
+		if depth >= maxStepDepth {
+			f.truncated = true
+			return
+		}
+		for _, k := range sortedKeys(v) {
+			f.put(key+"."+k, k, v[k], depth+1)
+		}
+	case []any:
+		if !f.opts.Nested || len(v) == 0 {
+			return
+		}
+		if scalars(v) {
+			f.putValue(key, v)
+			return
+		}
+		if depth >= maxStepDepth {
+			f.truncated = true
+			return
+		}
+		for i, e := range v {
+			f.put(key+"."+strconv.Itoa(i), name, e, depth+1)
+		}
+	default:
+		f.putValue(key, v)
+	}
+}
+
+// putValue writes one scalar or a list of scalars, counting it against maxStepAttrs.
+func (f *flattener) putValue(key string, v any) {
+	if f.n >= maxStepAttrs {
+		f.truncated = true
+		return
+	}
+	switch v := v.(type) {
+	case bool:
+		f.attrs.PutBool(key, v)
+	case float64:
+		putNumber(f.attrs, key, v)
+	case string:
+		f.attrs.PutStr(key, f.clip(v))
+	case []any:
+		// OTLP arrays hold one type; mixed lists are written as strings.
+		kind, ints := "", true
+		for _, e := range v {
+			if t := typeName(e); kind == "" || kind == t {
+				kind = t
+			} else {
+				kind = "string"
+			}
+			if n, ok := e.(float64); ok && !isInt(n) {
+				ints = false
+			}
+		}
+		s := f.attrs.PutEmptySlice(key)
+		for _, e := range v {
+			switch {
+			case kind == "bool":
+				s.AppendEmpty().SetBool(e.(bool))
+			case kind == "number" && ints:
+				s.AppendEmpty().SetInt(int64(e.(float64)))
+			case kind == "number":
+				s.AppendEmpty().SetDouble(e.(float64))
+			default:
+				s.AppendEmpty().SetStr(f.clip(scalarString(e)))
+			}
+		}
+	default:
+		return
+	}
+	f.n++
+}
+
+func (f *flattener) clip(s string) string {
+	if len(s) <= maxStepValueLen {
+		return s
+	}
+	f.truncated = true
+	cut := maxStepValueLen
+	for cut > 0 && !utf8RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func (f *flattener) redacted(name string) bool {
+	name = strings.ToLower(name)
+	for _, p := range f.opts.Redact {
+		if ok, _ := path.Match(strings.ToLower(p), name); ok {
+			return true
 		}
 	}
+	return false
+}
+
+// putNumber writes whole numbers (a transition of 3, a button serial) as integers and the
+// rest as doubles; JSON gives Go only float64.
+func putNumber(m pcommon.Map, k string, v float64) {
+	if isInt(v) {
+		m.PutInt(k, int64(v))
+		return
+	}
+	m.PutDouble(k, v)
+}
+
+func isInt(v float64) bool {
+	return v == math.Trunc(v) && math.Abs(v) < 1<<53
+}
+
+func scalars(v []any) bool {
+	for _, e := range v {
+		switch e.(type) {
+		case bool, float64, string:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func typeName(v any) string {
+	switch v.(type) {
+	case bool:
+		return "bool"
+	case float64:
+		return "number"
+	default:
+		return "string"
+	}
+}
+
+func scalarString(v any) string {
+	switch v := v.(type) {
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case string:
+		return v
+	}
+	return ""
+}
+
+func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func contains(list []string, s string) bool {
+	for _, e := range list {
+		if e == s {
+			return true
+		}
+	}
+	return false
 }
 
 // stepName names a step after the last part of its path plus its index, and what it does

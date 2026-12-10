@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.18.0
+
+### Added
+
+- Automation traces carry each step's details, like the **Step details** tab of a trace:
+  service call params (`homeassistant.step.result.params.domain`, `.service`,
+  `.service_data.*`, `.target.*`) and the trigger object
+  (`homeassistant.step.variables.trigger.*`). Nested values become dotted keys and lists of
+  plain values become arrays. Limits: 64 step attributes per span, 5 levels, 1,024
+  characters per value; `homeassistant.step.truncated` marks a span that hit one
+- `ha_traces_step_details` (default `true`) turns this off, and `ha_traces_redact_keys`
+  lists the keys sent as `[redacted]` (by default codes, PINs, passwords, tokens, secrets and
+  API keys)
+
+### Changed
+
+- Whole numbers in step results and variables are integers instead of doubles (for example
+  `homeassistant.step.result.choice`)
+
 ## 0.17.5
 
 ### Added
