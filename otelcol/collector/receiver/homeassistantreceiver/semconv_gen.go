@@ -12,6 +12,12 @@ const (
 	AttrHomeassistantContextId = "homeassistant.context.id"
 	// AttrHomeassistantContextParentId: Context id of the event or run that caused this run.
 	AttrHomeassistantContextParentId = "homeassistant.context.parent_id"
+	// AttrHomeassistantDeviceId: Device registry id of the device the entity belongs to.
+	AttrHomeassistantDeviceId = "homeassistant.device.id"
+	// AttrHomeassistantDeviceIp: Current IP address of the device, from a network tracker entity with the same MAC address.
+	AttrHomeassistantDeviceIp = "homeassistant.device.ip"
+	// AttrHomeassistantDeviceMac: MAC address of the device, lowercase, from the device registry or from its network tracker entity.
+	AttrHomeassistantDeviceMac = "homeassistant.device.mac"
 	// AttrHomeassistantDeviceManufacturer: Device manufacturer.
 	AttrHomeassistantDeviceManufacturer = "homeassistant.device.manufacturer"
 	// AttrHomeassistantDeviceModel: Device model.

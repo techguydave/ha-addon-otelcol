@@ -34,6 +34,9 @@ Entity, device, area and floor context on entity metrics.
 | Attribute | Type | Description | Examples |
 |---|---|---|---|
 | `homeassistant.area.name` | string | Area of the entity, or of its device. | `Sala` |
+| `homeassistant.device.id` | string | Device registry id of the device the entity belongs to. | `4f3c2b1a0d9e8f7a6b5c4d3e2f1a0b9c` |
+| `homeassistant.device.ip` | string | Current IP address of the device, from a network tracker entity with the same MAC address. | `192.168.1.20` |
+| `homeassistant.device.mac` | string | MAC address of the device, lowercase, from the device registry or from its network tracker entity. | `aa:bb:cc:dd:ee:ff` |
 | `homeassistant.device.manufacturer` | string | Device manufacturer. | `Aqara` |
 | `homeassistant.device.model` | string | Device model. | `T1` |
 | `homeassistant.device.name` | string | Name of the device the entity belongs to. | `Termometro sala` |
@@ -85,7 +88,7 @@ Parsed from Python logging lines (`logs_parse`).
 
 Entity values use the same attributes: `homeassistant.sensor.<device_class>` (numeric sensors, unit from the entity), `homeassistant.<domain>.value` (other numeric entities) and `homeassistant.<domain>.on` (1/0 for on/off entities).
 
-Attributes: `homeassistant.area.name`, `homeassistant.device.manufacturer`, `homeassistant.device.model`, `homeassistant.device.name`, `homeassistant.entity.device_class`, `homeassistant.entity.domain`, `homeassistant.entity.id`, `homeassistant.entity.name`, `homeassistant.entity.platform`, `homeassistant.floor.name`.
+Attributes: `homeassistant.area.name`, `homeassistant.device.id`, `homeassistant.device.ip`, `homeassistant.device.mac`, `homeassistant.device.manufacturer`, `homeassistant.device.model`, `homeassistant.device.name`, `homeassistant.entity.device_class`, `homeassistant.entity.domain`, `homeassistant.entity.id`, `homeassistant.entity.name`, `homeassistant.entity.platform`, `homeassistant.floor.name`.
 
 ### `homeassistant.entity.last_updated`
 

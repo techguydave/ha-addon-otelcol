@@ -199,6 +199,8 @@ func fakeHA(t *testing.T, runs *runList) *httptest.Server {
 				result = json.RawMessage(`[
 					{"entity_id": "sensor.sala_temp", "state": "21.5", "last_updated": "2026-11-25T10:00:00+00:00", "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "friendly_name": "Sala"}},
 					{"entity_id": "switch.bomba", "state": "on", "attributes": {}},
+					{"entity_id": "device_tracker.termometro", "state": "home", "attributes": {"mac": "AA:BB:CC:DD:EE:01", "ip": "192.168.1.20"}},
+					{"entity_id": "device_tracker.bomba", "state": "home", "attributes": {"mac": "AA:BB:CC:DD:EE:02", "ip": "192.168.1.21"}},
 					{"entity_id": "climate.sala", "state": "heat", "attributes": {"current_temperature": 21.5, "min_temp": 7, "max": 30, "supported_features": 17, "hvac_action": "heating"}},
 					{"entity_id": "person.ana", "state": "not_home", "attributes": {"latitude": 38.7, "longitude": -9.1, "vertical_accuracy": 3}},
 					{"entity_id": "input_text.nota", "state": "texto livre", "attributes": {}},
@@ -207,9 +209,13 @@ func fakeHA(t *testing.T, runs *runList) *httptest.Server {
 					{"entity_id": "sensor.morto", "state": "unavailable", "attributes": {"device_class": "power"}},
 					{"entity_id": "sensor.ignorado", "state": "1", "attributes": {}}]`)
 			case "config/entity_registry/list":
-				result = json.RawMessage(`[{"entity_id": "sensor.sala_temp", "device_id": "d1", "platform": "zha"}]`)
+				result = json.RawMessage(`[{"entity_id": "sensor.sala_temp", "device_id": "d1", "platform": "zha"},
+					{"entity_id": "switch.bomba", "device_id": "d2", "platform": "shelly"},
+					{"entity_id": "device_tracker.bomba", "device_id": "d2", "platform": "unifi"}]`)
 			case "config/device_registry/list":
-				result = json.RawMessage(`[{"id": "d1", "name": "Termometro", "manufacturer": "Aqara", "model": "T1", "area_id": "sala"}]`)
+				result = json.RawMessage(`[{"id": "d1", "name": "Termometro", "manufacturer": "Aqara", "model": "T1", "area_id": "sala",
+					 "connections": [["zigbee", "00:11"], ["mac", "AA:BB:CC:DD:EE:01"]]},
+					{"id": "d2", "name": "Bomba", "connections": []}]`)
 			case "config/area_registry/list":
 				result = json.RawMessage(`[{"area_id": "sala", "name": "Sala", "floor_id": "r0"}]`)
 			case "config/floor_registry/list":
@@ -373,7 +379,8 @@ func TestEntityMetrics(t *testing.T) {
 	}
 	a := temp.Gauge().DataPoints().At(0).Attributes()
 	for k, want := range map[string]string{"homeassistant.area.name": "Sala", "homeassistant.floor.name": "Rés-do-chão",
-		"homeassistant.device.manufacturer": "Aqara", "homeassistant.entity.platform": "zha"} {
+		"homeassistant.device.manufacturer": "Aqara", "homeassistant.entity.platform": "zha",
+		"homeassistant.device.id": "d1", "homeassistant.device.mac": "aa:bb:cc:dd:ee:01", "homeassistant.device.ip": "192.168.1.20"} {
 		if v, _ := a.Get(k); v.Str() != want {
 			t.Errorf("%s = %q, want %q", k, v.Str(), want)
 		}
@@ -381,8 +388,16 @@ func TestEntityMetrics(t *testing.T) {
 	if v := got["homeassistant.switch.on"].Gauge().DataPoints().At(0).DoubleValue(); v != 1 {
 		t.Errorf("switch on = %v", v)
 	}
+	// A device without a mac connection takes the MAC and IP of its tracker entity.
+	sw := got["homeassistant.switch.on"].Gauge().DataPoints().At(0).Attributes()
+	for k, want := range map[string]string{"homeassistant.device.id": "d2", "homeassistant.device.mac": "aa:bb:cc:dd:ee:02",
+		"homeassistant.device.ip": "192.168.1.21"} {
+		if v, _ := sw.Get(k); v.Str() != want {
+			t.Errorf("switch %s = %q, want %q", k, v.Str(), want)
+		}
+	}
 	avail := got["homeassistant.entity.available"].Gauge().DataPoints()
-	if avail.Len() != 8 { // the excluded entity is left out
+	if avail.Len() != 10 { // the excluded entity is left out
 		t.Errorf("available points: %d", avail.Len())
 	}
 	if _, ok := got["homeassistant.sensor.power"]; ok {
@@ -405,7 +420,8 @@ func TestEntityMetrics(t *testing.T) {
 		st, _ := sp.At(i).Attributes().Get("homeassistant.entity.state")
 		states[id.Str()] = st.Str()
 	}
-	if states["climate.sala"] != "heat" || states["sensor.texto"] != "abc" || states["person.ana"] != "not_home" || len(states) != 3 {
+	if states["climate.sala"] != "heat" || states["sensor.texto"] != "abc" || states["person.ana"] != "not_home" ||
+		states["device_tracker.termometro"] != "home" || len(states) != 5 {
 		t.Errorf("text states: %v", states)
 	}
 	if v := got["homeassistant.core.up"].Gauge().DataPoints().At(0).DoubleValue(); v != 1 {

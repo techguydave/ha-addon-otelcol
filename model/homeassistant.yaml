@@ -157,6 +157,21 @@ groups:
         stability: development
         brief: Name of the device the entity belongs to.
         examples: [Termometro sala]
+      - id: homeassistant.device.id
+        type: string
+        stability: development
+        brief: Device registry id of the device the entity belongs to.
+        examples: [4f3c2b1a0d9e8f7a6b5c4d3e2f1a0b9c]
+      - id: homeassistant.device.mac
+        type: string
+        stability: development
+        brief: MAC address of the device, lowercase, from the device registry or from its network tracker entity.
+        examples: ["aa:bb:cc:dd:ee:ff"]
+      - id: homeassistant.device.ip
+        type: string
+        stability: development
+        brief: Current IP address of the device, from a network tracker entity with the same MAC address.
+        examples: [192.168.1.20]
       - id: homeassistant.device.manufacturer
         type: string
         stability: development
@@ -206,6 +221,12 @@ groups:
       - ref: homeassistant.entity.platform
         requirement_level: recommended
       - ref: homeassistant.device.name
+        requirement_level: recommended
+      - ref: homeassistant.device.id
+        requirement_level: recommended
+      - ref: homeassistant.device.mac
+        requirement_level: recommended
+      - ref: homeassistant.device.ip
         requirement_level: recommended
       - ref: homeassistant.device.manufacturer
         requirement_level: recommended

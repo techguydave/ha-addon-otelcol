@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.5
+
+### Added
+
+- Entity metrics carry `homeassistant.device.id`, `homeassistant.device.mac` and
+  `homeassistant.device.ip`, so a device can be joined with network data (UniFi, SNMP). The
+  MAC comes from the device registry connections, or from the device's `device_tracker`
+  entity; the IP comes from the `device_tracker` entity with the same MAC
+
 ## 0.17.4
 
 ### Fixed

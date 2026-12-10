@@ -32,6 +32,18 @@ type deviceEntry struct {
 	Manufacturer string `json:"manufacturer"`
 	Model        string `json:"model"`
 	AreaID       string `json:"area_id"`
+	// Connections are [type, value] pairs such as ["mac", "aa:bb:cc:dd:ee:ff"].
+	Connections [][]string `json:"connections"`
+}
+
+// mac returns the device's MAC address from the registry connections, lowercase.
+func (d deviceEntry) mac() string {
+	for _, c := range d.Connections {
+		if len(c) == 2 && c[0] == "mac" {
+			return strings.ToLower(c[1])
+		}
+	}
+	return ""
 }
 
 type areaEntry struct {
@@ -106,6 +118,26 @@ func (r *statsReceiver) entityMetrics(ctx context.Context, ms pmetric.MetricSlic
 		floorByID[f.FloorID] = f.Name
 	}
 
+	// Network trackers (UniFi, router integrations) carry the MAC and current IP of a
+	// client as state attributes: the IP by MAC, and the MAC for devices whose registry
+	// entry has no mac connection.
+	ipByMAC, macByDevice := map[string]string{}, map[string]string{}
+	for _, s := range states {
+		if !strings.HasPrefix(s.EntityID, "device_tracker.") {
+			continue
+		}
+		mac, _ := s.Attributes["mac"].(string)
+		if mac = strings.ToLower(mac); mac == "" {
+			continue
+		}
+		if ip, _ := s.Attributes["ip"].(string); ip != "" {
+			ipByMAC[mac] = ip
+		}
+		if id := entByID[s.EntityID].DeviceID; id != "" {
+			macByDevice[id] = mac
+		}
+	}
+
 	metrics := map[string]pmetric.Metric{} // name + unit -> metric
 	get := func(name, unit string) pmetric.Metric {
 		if m, ok := metrics[name+"\x00"+unit]; ok {
@@ -137,6 +169,13 @@ func (r *statsReceiver) entityMetrics(ctx context.Context, ms pmetric.MetricSlic
 			putAttr(attrs, AttrHomeassistantDeviceName, name)
 			putAttr(attrs, AttrHomeassistantDeviceManufacturer, d.Manufacturer)
 			putAttr(attrs, AttrHomeassistantDeviceModel, d.Model)
+			attrs.PutStr(AttrHomeassistantDeviceId, d.ID)
+			mac := d.mac()
+			if mac == "" {
+				mac = macByDevice[d.ID]
+			}
+			putAttr(attrs, AttrHomeassistantDeviceMac, mac)
+			putAttr(attrs, AttrHomeassistantDeviceIp, ipByMAC[mac])
 			if areaID == "" {
 				areaID = d.AreaID
 			}
